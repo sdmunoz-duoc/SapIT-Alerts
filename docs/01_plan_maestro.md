@@ -199,11 +199,11 @@ Durante la puesta en marcha el ESP32 no conectaba y la causa era una contraseña
 Comandos frecuentes:
 
 ```bash
-# Suite completa en local (memoria + SQLite): 49 pruebas, 3 de integración se omiten
+# Suite en local (memoria + SQLite): 56 pruebas pasan y 3 de integración se omiten
 pytest
 # Stack completo en la EC2 (o en tu PC con Docker)
 cp .env.example .env && docker compose up -d --build
-# Suite contra PostgreSQL e InfluxDB reales (55 pruebas): desde un contenedor en la red de compose
+# Suite completa contra PostgreSQL e InfluxDB reales (59 pruebas): desde un contenedor en la red de compose
 #   TEST_DATABASE_URL=postgresql+psycopg://iot:<clave>@postgres:5432/iot_test  TEST_INFLUX_URL=http://influxdb:8086  TEST_INFLUX_TOKEN=<token de la API>
 # Tráfico simulado con verificación
 python scripts/simulador_sensor.py --url http://<IP>:8000 --api-key <clave> --devices 3 --count 50 --dup-rate 0.1 --with-mq --verify
@@ -284,25 +284,27 @@ Cada defecto se registra con: ID de caso, pasos, resultado esperado vs real, evi
 
 ---
 
-## 10. Estado de verificación al momento de emitir este plan
+## 10. Estado de verificación (actualizado el 2026-11-27)
 
 Para no confundir lo **diseñado** con lo **comprobado**:
 
 | Elemento | Estado |
 |---|---|
-| Suite pytest con almacenamiento en memoria y SQLite (49 pruebas, 3 de integración omitidas) | ✅ Ejecutada; todas pasan |
-| Suite pytest contra PostgreSQL 16 e InfluxDB 2.7 reales (55 pruebas) | ✅ Ejecutada desde un contenedor en la red de compose; todas pasan |
+| Suite pytest con almacenamiento en memoria y SQLite (59 pruebas: 56 se ejecutan, 3 de integración omitidas) | ✅ CI de `main`, 2026-11-07; todas las ejecutadas pasan |
+| Suite pytest contra PostgreSQL 16 e InfluxDB 2.7 reales (59 pruebas) | ✅ Job de integración del CI, 2026-11-07; todas pasan |
 | Stack `docker compose` (api + InfluxDB + PostgreSQL + Grafana) en local | ✅ Levantado con Docker; `/health` ok con ambas bases; tokens creados por `db/influx-init.sh` |
 | Token de Grafana de solo lectura | ✅ Escribir con él devuelve 403; con el token de la API, 204 |
-| Dashboard de Grafana en Flux | ✅ Los 9 paneles y las 2 variables responden 200 vía `/api/ds/query` |
+| Dashboard de Grafana en Flux (12 paneles, 2 variables) | ✅ 9 paneles iniciales verificados vía `/api/ds/query`; ⏳ falta revisar en conjunto los añadidos después (alertas activas, RSSI, punto de rocío) |
 | Simulador con `--verify` (reintentos 20 %, casos inválidos 20 %, MQ135) | ✅ 3 sensores, 0 faltantes y 0 duplicados |
 | `smoke_env.sh` contra el stack local | ✅ 9 de 9 comprobaciones; `--externo` ✅ |
 | Colección Postman (newman) | ✅ 13 peticiones, 19 aserciones, 0 fallos |
-| Firmware `esp32_envio.ino` (portal cautivo, DHT11, MQ135) | ✅ Compila para `esp32:esp32:esp32` en sus 4 combinaciones de sensores (81 % de la flash); ⏳ sin probar en el ESP32 con el portal |
+| Firmware `esp32_envio.ino` 2.0.0 (portal cautivo, DHT11, MQ135, HTTPS) | ✅ Compila con DHT11 + MQ135 + HTTPS (89 % de la flash). ✅ 2026-10-24 en el ESP32 real: configuración por portal, conservación tras reiniciar (corregida en #20) y envío con `201` a la Raspberry Pi. ⏳ Casos IT-NET-06…08 sin registrar formalmente |
 | Despliegue de esta versión en la EC2 (t3.medium, Elastic IP) | ✅ 2026-10-17: stack de 4 contenedores healthy; `smoke_env.sh` 9/9 desde fuera de AWS; `--externo`: 8086 y 5432 cerrados; simulador `--verify` (60 lecturas, 0 faltantes, 0 duplicados, p95 261 ms); token de Grafana → 403 al escribir; Postman 19/19 contra la EC2 |
 | Reinicio de la EC2 con la nueva versión (IT-ENV-05, IT-ENV-08, IT-NFR-07) | ✅ Los 4 contenedores vuelven solos (≈10 s tras el arranque); 60 lecturas antes y 60 después; datasource y dashboard de Grafana intactos |
-| Pruebas con hardware (portal, DHT11, MQ135, E2E hasta Grafana) y sesiones S1–S7 | ⏳ Pendiente |
-| Matriz `.xlsx` | ✅ Regenerada desde `scripts/casos_de_prueba.py`: 108 casos |
+| ESP32 con DHT11 y MQ135 hasta la API (sketch independiente 1.3.0, HTTPS) | ✅ 2026-10-24 y 2026-11-07: lecturas con `201` en la EC2; `mq135_estado = 0`. `co2_equiv` es una estimación ruidosa, sin calibración contra referencia |
+| Reglas de alerta de Grafana (15) | ✅ 2026-11-07 en la EC2: las 15 evalúan sin error (corregida la de estado del MQ135, #21). ⏳ El SMTP acepta los correos de prueba; falta confirmar la recepción en la lista |
+| Casos de hardware IT-SEN-06…10, E2E formal y sesiones S1–S7 | ⏳ Pendiente |
+| Matriz `.xlsx` | ✅ Regenerada desde `scripts/casos_de_prueba.py`: 110 casos |
 
 ---
 

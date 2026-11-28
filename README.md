@@ -96,10 +96,10 @@ Los sensores con ubicación `Simulador` quedan excluidos. Ver el estado en Grafa
 ## Pruebas
 
 ```bash
-pytest                # 49 pruebas con almacenamiento en memoria y SQLite (sin Docker ni AWS)
+pytest                # 56 pruebas con almacenamiento en memoria y SQLite (sin Docker ni AWS); 3 de integración se omiten
 ```
 
-Con el stack levantado se pueden correr las 55 pruebas contra PostgreSQL e InfluxDB reales (ver `docs/01_plan_maestro.md`, §6). Los casos se editan **solo** en `scripts/casos_de_prueba.py`; después:
+Con el stack levantado se pueden correr las 59 pruebas contra PostgreSQL e InfluxDB reales (ver `docs/01_plan_maestro.md`, §6). Los casos se editan **solo** en `scripts/casos_de_prueba.py`; después:
 
 ```bash
 python scripts/generar_documentos.py   # docs/02_casos_de_prueba.md, .csv y .xlsx (sobrescribe el .xlsx)
@@ -118,7 +118,7 @@ Este repositorio es público: `config.h` y `.env` están en `.gitignore` y no de
 
 ## Estado
 
-Ver §10 del plan maestro. Desplegado y verificado en la EC2 (smoke 9/9, simulador, Postman 19/19, reinicio de la instancia). Pendiente: pruebas con hardware real (portal cautivo, DHT11, MQ135) y sesiones S3–S7.
+Ver §10 del plan maestro (actualizado el 2026-11-27). Verificado: stack desplegado en la EC2, CI con 59 pruebas contra bases reales, 15 reglas de alerta evaluando sin error, y ESP32 real con DHT11 y MQ135 enviando por HTTPS (incluido el portal cautivo). Pendiente: calibración del MQ135, confirmar la recepción de los correos de alerta, casos formales con hardware y sesiones S1–S7.
 
 ## Licencia
 
