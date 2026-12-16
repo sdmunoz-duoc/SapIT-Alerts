@@ -1,5 +1,6 @@
 # SapIT Alerts: sensor -> API -> InfluxDB (lecturas) + PostgreSQL (clientes, sensores, alertas) -> Grafana.
-# Un contenedor por servicio. Solo la API (:8000) y Grafana (:3000) se publican; las bases quedan dentro.
+# Un contenedor por servicio. Se publican Caddy (:80/:443, HTTPS delante de la API), la API (:8000) y Grafana (:3000);
+# las bases quedan dentro.
 # Uso:  cp .env.example .env && editar claves && docker compose up -d --build
 name: sapit-alerts
 
@@ -105,6 +106,25 @@ services:
     mem_limit: 512m
     networks: [backend]
 
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    environment:
+      <<: *utc
+      CADDY_DOMINIO: ${CADDY_DOMINIO:-localhost}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data             # certificados: si se borra, Let's Encrypt los vuelve a emitir (con límite semanal)
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"                      # desafío ACME y redirección a HTTPS
+      - "443:443"
+    mem_limit: 128m
+    networks: [backend]
+
 volumes:
   influx-data:
   influx-config:
@@ -112,6 +132,8 @@ volumes:
   grafana-data:
   tokens-api:
   tokens-grafana:
+  caddy-data:
+  caddy-config:
 
 networks:
   backend:

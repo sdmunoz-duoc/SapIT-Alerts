@@ -35,7 +35,7 @@ jobs:
           cp .env.example .env
           docker compose config -q
           python3 -m json.tool grafana/dashboards/sapit-alerts.json > /dev/null
-      - name: Levantar el stack (InfluxDB + PostgreSQL + API + Grafana)
+      - name: Levantar el stack (InfluxDB + PostgreSQL + API + Grafana + Caddy)
         run: |
           sed -i 's/=cambiar$/=Ci-1234-xyz/; s/^API_KEYS=.*/API_KEYS=clave-ci/' .env
           docker compose up -d --build --wait --wait-timeout 180
@@ -45,6 +45,10 @@ jobs:
           pip install requests
           API_URL=http://localhost:8000 API_KEY=clave-ci GRAFANA_URL=http://localhost:3000 bash scripts/smoke_env.sh
           python scripts/simulador_sensor.py --url http://localhost:8000 --api-key clave-ci --devices 3 --count 15 --dup-rate 0.2 --bad-rate 0.2 --with-mq --verify
+      - name: HTTPS con Caddy (CA interna para localhost)
+        run: |
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/health)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/health)" = 308
       - name: Token de Grafana de solo lectura
         run: |
           docker compose exec -T influxdb sh -c 'T=$(cat /tokens-grafana/token); test "$(curl -s -o /dev/null -w %{http_code} -X POST "http://localhost:8086/api/v2/write?org=duoc&bucket=sensores" -H "Authorization: Token $T" --data-binary "prueba valor=1")" = 403'

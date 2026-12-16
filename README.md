@@ -9,7 +9,7 @@ Sensores ─► ESP32 ── WiFi ──► Internet ──► EC2 (docker compo
                                             └─ grafana   :3000  ── token de solo lectura ──► influxdb
 ```
 
-Las bases de datos no publican puertos: solo la API (:8000) y Grafana (:3000) se exponen.
+Las bases de datos no publican puertos: solo la API (:8000, y por HTTPS en :443 a través de Caddy) y Grafana (:3000) se exponen.
 
 ## Estructura
 

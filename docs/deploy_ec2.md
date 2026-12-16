@@ -85,7 +85,7 @@ python3 scripts/simulador_sensor.py --url http://<IP>:8000 --api-key <tu_clave> 
 La colección de Postman está en `docs/postman/` (variables `baseUrl`, `apiKey` y `cliente`).
 
 ## 6. Configurar el ESP32
-Al primer encendido el ESP32 crea la red `SENSOR-XXXX`; conéctate con el celular, abre `http://192.168.4.1` y completa WiFi (2,4 GHz), servidor (`http://<IP elástica>:8000`), API key, ID de cliente, nombre del sensor, ubicación y ciclo. Para volver a configurarlo, mantén **BOOT** pulsado 3 s al encenderlo.
+Al primer encendido el ESP32 crea la red `SENSOR-XXXX`; conéctate con el celular, abre `http://192.168.4.1` y completa WiFi (2,4 GHz), servidor (`https://<CADDY_DOMINIO>`, compilado con `USE_HTTPS 1`; o `http://<IP elástica>:8000` si la red permite salir por ese puerto), API key, ID de cliente, nombre del sensor, ubicación y ciclo. Para volver a configurarlo, mantén **BOOT** pulsado 3 s al encenderlo.
 
 ## 7. Operación
 ```bash
@@ -96,8 +96,15 @@ docker stats                               # CPU/memoria por contenedor
 ```
 Los límites de memoria por contenedor están en `docker-compose.yml` (influxdb 768 MB, postgres 512 MB, api 512 MB, grafana 512 MB).
 
-## 8. HTTPS (opcional, fase 2)
-El ESP32 puede usar `WiFiClientSecure` (`USE_HTTPS`). Para pruebas: `setInsecure()` (no valida certificado; **no usar en producción**). Para un certificado válido se necesita un dominio (p. ej. `IP.sslip.io`) y un proxy inverso (Caddy o nginx) como quinto contenedor delante de `api` y `grafana`. Si el laboratorio no permite tráfico saliente a Let's Encrypt, mantén HTTP y documenta el riesgo en el plan.
+## 8. HTTPS con Caddy
+El contenedor `caddy` publica la API en `https://<CADDY_DOMINIO>` (puertos 80 y 443) y obtiene y renueva solo el certificado de Let's Encrypt. Sirve también en redes que solo dejan salir por 80/443 (p. ej. Fortinet-Preventa bloquea el 8000).
+
+1. En `.env`: `CADDY_DOMINIO=<IP con guiones>.sslip.io` (p. ej. `3-91-59-237.sslip.io`). Let's Encrypt no emite certificados para `*.amazonaws.com`; sslip.io resuelve el nombre a la IP sin registrar dominio. Si la IP no es elástica, cambia al detener la EC2 y hay que actualizar `CADDY_DOMINIO`.
+2. Grupo de seguridad: TCP 80 y 443 desde `0.0.0.0/0` (el 80 lo usa el desafío ACME y redirige a HTTPS).
+3. `docker compose up -d` y comprobar: `curl https://<CADDY_DOMINIO>/health`.
+4. ESP32: firmware con `USE_HTTPS 1` y servidor `https://<CADDY_DOMINIO>` en el portal. `setInsecure()` no valida el certificado (**no usar en producción**).
+
+El puerto 8000 sigue publicado por compatibilidad; cuando todos los sensores usen HTTPS se puede cerrar en el grupo de seguridad. Grafana sigue en `:3000`.
 
 ## 9. Cierre de sesión
 - Detén la EC2 (*Stop instance*): los volúmenes persisten y el stack vuelve solo al iniciarla.
