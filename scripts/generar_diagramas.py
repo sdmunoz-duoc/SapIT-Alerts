@@ -157,9 +157,9 @@ def arquitectura():
     s.line([(445, 206), (445, 235)], "acc", dash=True)
     s.text(453, 226, "mismo POST", "ts", "start")
 
-    s.box(390, 235, 110, 100, "Internet")
+    s.box(390, 235, 110, 100, "Internet", ["Tailscale Funnel", "HTTPS :443"])
     s.line([(310, 295), (390, 295)])
-    s.text(350, 287, "HTTP", "ts")
+    s.text(350, 287, "HTTPS", "ts")
 
     s.box(590, 112, 160, 70, "grafana", ["TCP 3000", "dashboards · Flux"], "box acc")
     s.box(590, 235, 160, 100, "api · FastAPI", ["TCP 8000", "valida · autentica", "idempotencia por seq"], "box acc")
@@ -170,7 +170,7 @@ def arquitectura():
     s.text(545, 281, "POST JSON", "ts")
     s.text(545, 321, "X-API-Key", "ts")
     s.line([(500, 248), (520, 248), (520, 147), (590, 147)])
-    s.text(584, 139, "navegador", "ts", "end")
+    s.text(584, 139, "tailnet / Mi IP", "ts", "end")
     s.line([(750, 270), (790, 270), (790, 165), (830, 165)])
     s.text(795, 232, "write_lp", "ts", "start")
     s.line([(750, 147), (830, 147)], "ok")
@@ -201,7 +201,7 @@ def arquitectura():
             "<strong>N4</strong> recorre todo el camino · <strong>N0</strong> verifica el entorno AWS y el stack Docker · N5/N6 se aplican sobre todo el conjunto.",
             "La hora llega por NTP directamente a Internet, no pasa por la API: si falla, la lectura se guarda con <code>ts_dispositivo = null</code>.",
             "El ESP32 se configura una sola vez desde su portal cautivo (red <code>SENSOR-XXXX</code>); los siete campos quedan en la flash.",
-            "Sin Elastic IP, la dirección de la EC2 cambia al reiniciar y el servidor guardado en el ESP32 debe actualizarse (riesgo R-01)."])
+            "<strong>Tailscale Funnel</strong> publica solo la API por HTTPS (:443 → <code>127.0.0.1:8000</code>) con certificado TLS gestionado y nombre DNS estable (<code>.ts.net</code>), evitando bloqueos del puerto 8000 y mitigando cambios de IP pública (R-01) y tráfico sin cifrar (R-08). Grafana y SSH quedan privados."])
 
 
 # ---------------------------------------------------------------- 2. flujo de datos
@@ -364,32 +364,33 @@ def despliegue():
     s.box(694, 130, 148, 100, "influxdb", ["influxdb 2.7", "sin puertos · influx-data"], "box acc")
     s.box(858, 130, 148, 100, "postgres", ["postgres 16", "sin puertos · pg-data"], "box acc")
     s.text(626, 292, "red «backend»: influxdb:8086 · postgres:5432", "ts", "start")
-    s.box(366, 270, 190, 40, "Elastic IP", ["asociada a la instancia"], "box")
+    s.box(366, 270, 210, 40, "Tailscale Funnel", ["https://*.ts.net → 127.0.0.1:8000"], "box acc")
 
     s.line([(220, 140), (366, 140)], "ok")
-    s.text(290, 132, "TCP 8000", "ts")
+    s.text(293, 132, "HTTPS 443", "ts")
+    s.text(293, 155, "Tailscale Funnel", "ts")
     s.line([(220, 235), (350, 235)], "ok")
     s.text(285, 227, "TCP 22", "ts")
-    s.text(285, 251, "solo Mi IP", "ts")
+    s.text(285, 251, "tailnet / Mi IP", "ts")
     s.line([(220, 335), (604, 335), (604, 230)], "ok")
-    s.text(240, 327, "TCP 3000", "ts", "start")
+    s.text(240, 327, "TCP 3000 · tailnet / Mi IP", "ts", "start")
 
     s.line([(120, 365), (120, 395), (830, 395)], "bad", arrow=False, dash=True)
     s.cross(850, 395)
     s.text(480, 391, "TCP 8086 y 5432 desde tu PC / Internet: descartado", "tbad")
 
     s.rect(20, 410, 1020, 90, "box")
-    s.text(36, 430, "REGLAS DE ENTRADA", "tz", "start")
-    s.text(36, 450, "sapit-alerts-sg  ←  TCP 8000  desde 0.0.0.0/0 (o solo la IP pública de tu WiFi, más estricto)  ·  TCP 3000  solo desde «Mi IP» (/32)", "t", "start")
-    s.text(36, 468, "sapit-alerts-sg  ←  TCP 22  solo desde «Mi IP» (/32); si tu IP pública cambia, actualiza las reglas 22 y 3000", "t", "start")
+    s.text(36, 430, "EXPOSICIÓN Y REGLAS DE ENTRADA", "tz", "start")
+    s.text(36, 450, "Tailscale Funnel  →  HTTPS 443 público solo hacia api (127.0.0.1:8000), sin abrir 80/443 en el SG y con DNS estable (.ts.net)", "t", "start")
+    s.text(36, 468, "sapit-alerts-sg  ←  TCP 22 (SSH) y TCP 3000 (Grafana) solo desde «Mi IP» (/32) o red privada Tailscale (fuera de Funnel)", "t", "start")
     s.text(36, 486, "TCP 8086 (InfluxDB) y 5432 (PostgreSQL): sin regla de entrada y sin puerto publicado en compose: solo existen dentro de la red docker", "t", "start")
 
     pagina("despliegue_aws.html", "Despliegue en AWS",
-           "Recursos del Learner Lab y qué regla de red permite cada conexión.",
+           "Recursos del Learner Lab, publicación HTTPS vía Tailscale Funnel y reglas de red.",
            s.render(),
-           "Flechas verdes = conexiones permitidas. La línea roja discontinua es la que debe rechazarse: ni InfluxDB ni PostgreSQL publican su puerto y el "
+           "Flechas verdes = conexiones permitidas. Tailscale Funnel expone por HTTPS (:443) únicamente la API; Grafana y SSH quedan privados. La línea roja discontinua es la que debe rechazarse: ni InfluxDB ni PostgreSQL publican su puerto y el "
            "Security Group no tiene reglas para 8086 ni 5432.",
-           ["La sesión del laboratorio dura unas 4 h: al terminar, la EC2 se detiene. Con la Elastic IP asociada la dirección de la API no cambia entre reinicios. "
+           ["La sesión del laboratorio dura unas 4 h: al terminar, la EC2 se detiene. Con <strong>Tailscale Funnel</strong> el nombre <code>https://&lt;nodo&gt;.&lt;tailnet&gt;.ts.net</code> no cambia aunque rote la IP pública (alternativa: Elastic IP). "
             "Los contenedores usan <code>restart: unless-stopped</code> y los datos viven en volúmenes nombrados, así que el stack vuelve solo al iniciar la EC2 "
             "(reinicio probado: IT-ENV-05, IT-ENV-08, IT-NFR-07).",
             "Los tokens de InfluxDB se crean al inicializar el volumen: la API recibe uno de lectura y escritura y Grafana uno de <strong>solo lectura</strong>, cada uno en su propio volumen.",
