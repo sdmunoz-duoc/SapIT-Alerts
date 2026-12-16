@@ -3,13 +3,13 @@
 Red de sensores ambientales: **ESP32 (DHT11 + MQ135) → API FastAPI → InfluxDB + PostgreSQL → Grafana**, desplegada en una sola instancia EC2 (AWS Learner Lab) con un contenedor Docker por servicio. Sigue la arquitectura de la clase «Del sensor a Grafana» (SIY6122) e incluye el plan de pruebas de integración completo (108 casos, 55 pruebas automatizadas).
 
 ```
-Sensores ─► ESP32 ── WiFi ──► Internet ──► EC2 (docker compose)
- DHT11      portal cautivo                  ├─ api       FastAPI :8000 ──► influxdb 2.7 (lecturas)
- MQ135      cola · NTP · reintentos         │                           └► postgres 16 (clientes, sensores, alertas)
-                                            └─ grafana   :3000  ── token de solo lectura ──► influxdb
+Sensores ─► ESP32 ── WiFi ──► Internet ──► Tailscale Funnel (HTTPS :443) ──► EC2 (docker compose)
+ DHT11      portal cautivo                  (solo API, DNS estable)           ├─ api       FastAPI :8000 ──► influxdb 2.7 (lecturas)
+ MQ135      cola · NTP · reintentos                                           │                           └► postgres 16 (clientes, sensores, alertas)
+                                            Tailnet / Mi IP (:3000, :22) ───► └─ grafana   :3000  ── token de solo lectura ──► influxdb
 ```
 
-Las bases de datos no publican puertos: solo la API (:8000) y Grafana (:3000) se exponen.
+Las bases de datos no publican puertos. **Tailscale Funnel** publica únicamente la API por HTTPS (`https://<nodo>.<tailnet>.ts.net` → `127.0.0.1:8000`) con certificado TLS gestionado y DNS estable, permitiendo que el ESP32 envíe lecturas por el puerto `443` incluso desde redes que bloquean el `8000`; Grafana (`:3000`) y SSH (`:22`) permanecen privados (tailnet o «Mi IP» en el Security Group). Ver [`docs/deploy_ec2.md`](docs/deploy_ec2.md#8-https-y-exposición-pública-con-tailscale-funnel).
 
 ## Estructura
 
@@ -62,10 +62,10 @@ Todos (salvo `/health`) exigen la cabecera `X-API-Key`. Códigos: `201` guardada
 
 ## ESP32
 
-Al primer encendido crea la red `SENSOR-XXXX`; abre `http://192.168.4.1` y completa WiFi, servidor, API key, cliente, sensor, ubicación y ciclo (se guardan en la flash). Mantén **BOOT** 3 s al encender para restablecer. Compilar:
+Al primer encendido crea la red `SENSOR-XXXX`; abre `http://192.168.4.1` y completa WiFi, servidor (`https://<nodo>.<tailnet>.ts.net` con Tailscale Funnel y `USE_HTTPS 1`, o `http://<IP>:8000`), API key, cliente, sensor, ubicación y ciclo (se guardan en la flash). Mantén **BOOT** 3 s al encender para restablecer. Compilar:
 
 ```bash
-cp firmware/esp32_envio/config.h.example firmware/esp32_envio/config.h   # opciones de sensores (USE_DHT, USE_MQ135)
+cp firmware/esp32_envio/config.h.example firmware/esp32_envio/config.h   # opciones de sensores (USE_DHT, USE_MQ135) y USE_HTTPS
 arduino-cli lib install WiFiManager "DHT sensor library" "Adafruit Unified Sensor"
 arduino-cli compile --fqbn esp32:esp32:esp32 firmware/esp32_envio
 ```
@@ -118,7 +118,7 @@ Este repositorio es público: `config.h` y `.env` están en `.gitignore` y no de
 
 ## Estado
 
-Ver §10 del plan maestro (actualizado el 2026-11-27). Verificado: stack desplegado en la EC2, CI con 59 pruebas contra bases reales, 15 reglas de alerta evaluando sin error, y ESP32 real con DHT11 y MQ135 enviando por HTTPS (incluido el portal cautivo). Pendiente: calibración del MQ135, confirmar la recepción de los correos de alerta, casos formales con hardware y sesiones S1–S7.
+Ver §10 del plan maestro (actualizado el 2026-12-16). Verificado: stack desplegado en la EC2, API expuesta por HTTPS con Tailscale Funnel (`:443` → `127.0.0.1:8000`), CI con 59 pruebas contra bases reales, 15 reglas de alerta evaluando sin error, y ESP32 real con DHT11 y MQ135 enviando por HTTPS (incluido el portal cautivo). Pendiente: calibración del MQ135, confirmar la recepción de los correos de alerta, casos formales con hardware y sesiones S1–S7.
 
 ## Licencia
 

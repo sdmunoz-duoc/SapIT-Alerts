@@ -3,8 +3,8 @@
 // El WiFi (SSID y clave) NO va aquí: se ingresa en el portal cautivo (red SENSOR-XXXX, http://192.168.4.1).
 #pragma once
 
-// --- Servidor (IP elástica de la EC2) y API key. Se pueden cambiar desde el portal ---
-#define SERVIDOR_DEFECTO   "http://0.0.0.0:8000"
+// --- Servidor (URL HTTPS de Tailscale Funnel o http://<IP>:8000) y API key. Se pueden cambiar desde el portal ---
+#define SERVIDOR_DEFECTO   "https://nodo.tailnet.ts.net"
 #define API_KEY_DEFECTO    "CAMBIAR"
 #define CLIENTE_DEFECTO    "cliente-001"
 #define SENSOR_DEFECTO     "esp32-01"
@@ -26,6 +26,6 @@
 #define MQ135_PIN          34
 #define MQ135_PRECALENTAMIENTO_MS 180000UL   // 3 min tras cada arranque (la primera vez conviene >= 24 h)
 
-// --- Seguridad (solo pruebas) ---
-#define USE_HTTPS          0            // 1 = WiFiClientSecure con setInsecure()
+// --- Seguridad ---
+#define USE_HTTPS          1            // 1 = HTTPS vía Tailscale Funnel (WiFiClientSecure con setInsecure() en pruebas); 0 = HTTP directo :8000
 #define PIN_RESET_CONFIG   0            // BOOT: mantenido 3 s al encender borra WiFi y configuración

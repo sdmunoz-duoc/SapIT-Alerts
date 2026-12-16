@@ -10,7 +10,7 @@
 
 Este plan define cómo se comprobará que los componentes del sistema funcionan **juntos**: que una lectura tomada por los sensores conectados a un ESP32 llega por WiFi a una API en Python, se valida y queda guardada, sin pérdidas ni duplicados, en una base de series de tiempo (InfluxDB) y que Grafana la muestra en un dashboard por cliente y sensor. La configuración del sistema (clientes, sensores, alertas) vive en PostgreSQL.
 
-La arquitectura sigue la propuesta de la clase «Del sensor a Grafana» (SIY6122): **sensor con portal cautivo → API (único punto de entrada) → InfluxDB 2.7 + PostgreSQL → Grafana**, todo en una EC2 con `docker compose` y solo dos puertos públicos (API :8000 y Grafana :3000).
+La arquitectura sigue la propuesta de la clase «Del sensor a Grafana» (SIY6122): **sensor con portal cautivo → Tailscale Funnel (HTTPS :443) → API (único punto de entrada) → InfluxDB 2.7 + PostgreSQL → Grafana**, todo en una EC2 con `docker compose`, exponiendo públicamente solo la API por HTTPS y manteniendo Grafana (:3000) y SSH (:22) restringidos a la tailnet / «Mi IP» y las bases sin puertos publicados.
 
 **Dentro del alcance**
 
@@ -36,14 +36,14 @@ La arquitectura sigue la propuesta de la clase «Del sensor a Grafana» (SIY6122
 ### 2.1 Arquitectura
 
 ```
-Sensores DHT11 + MQ135 ─► ESP32 ── WiFi ──► Internet ──► EC2 (docker compose)
-                          portal cautivo                   ├─ api · FastAPI :8000 ──► influxdb 2.7   (lecturas)
-                          cola en RAM · NTP                │   valida · API key  └──► postgres 16    (clientes, sensores,
-                          reintentos                       │   idempotencia por seq                   alertas, marcas de seq)
-                                                           └─ grafana :3000 ──(token solo lectura)──► influxdb
+Sensores DHT11 + MQ135 ─► ESP32 ── WiFi ──► Internet ──► Tailscale Funnel (HTTPS :443) ──► EC2 (docker compose)
+                          portal cautivo                  (DNS estable · solo API)          ├─ api · FastAPI :8000 ──► influxdb 2.7   (lecturas)
+                          cola en RAM · NTP                                                 │   valida · API key  └──► postgres 16    (clientes, sensores,
+                          reintentos                                                        │   idempotencia por seq                   alertas, marcas de seq)
+                                                          Tailnet / Mi IP (:3000, :22) ───► └─ grafana :3000 ──(token solo lectura)──► influxdb
 ```
 
-Las bases no publican puertos: solo se accede a ellas desde la red interna de Docker. Diagramas detallados en `diagramas/index.html` (arquitectura, flujo de datos, secuencia de pruebas, despliegue AWS, niveles y Gantt).
+Las bases no publican puertos: solo se accede a ellas desde la red interna de Docker. **Tailscale Funnel** publica únicamente la API (`/` → `http://127.0.0.1:8000`) por HTTPS en el puerto 443 con certificado TLS automático, evitando abrir 80/443 en el Security Group y permitiendo salir desde redes que bloquean el puerto 8000; Grafana y SSH quedan fuera de Funnel. Diagramas detallados en `diagramas/index.html` (arquitectura, flujo de datos, secuencia de pruebas, despliegue AWS, niveles y Gantt).
 
 ### 2.2 Contrato de la API
 
@@ -81,6 +81,7 @@ Autenticación: cabecera `X-API-Key` en todos los endpoints salvo `/health`. Ide
 | Portal cautivo con configuración en flash | Un dispositivo se reconfigura sin recompilar | IT-NET-06…08 |
 | MQ135 en ADC1 con divisor de tensión y precalentamiento | ADC2 no funciona con WiFi y el módulo entrega hasta 5 V | IT-SEN-07, IT-SEN-08, IT-API-29 |
 | Bases sin puertos publicados; token de Grafana de solo lectura | Superficie de ataque mínima | IT-ENV-03, IT-ENV-04, IT-SEC-06, IT-DB-18 |
+| Tailscale Funnel (`:443` → `127.0.0.1:8000`) para la API; Grafana y SSH fuera de Funnel | Publica la API por HTTPS estándar con DNS estable (`.ts.net`) sin 5.º contenedor ni abrir 80/443 en el SG; atraviesa redes que bloquean el puerto 8000 y cifra `X-API-Key` | IT-ENV-01, IT-SEC-06, IT-SEC-09 |
 | Un contenedor por servicio con `restart: unless-stopped` y volúmenes nombrados | El stack vuelve solo tras reiniciar la EC2 y no pierde datos | IT-ENV-05, IT-ENV-08, IT-NFR-07 |
 | Validación estricta (422/403), rango físico y API key | La API no confía en el dispositivo | IT-API-03…10, IT-API-22…29, IT-SEC-01…05, IT-SEC-10/11 |
 
@@ -149,7 +150,7 @@ La matriz completa requisito ↔ caso está en `02_casos_de_prueba.md` y en la h
 
 | Recurso | Configuración propuesta | Observaciones |
 |---|---|---|
-| EC2 | Amazon Linux 2023, **`t3.medium`** (4 GB) como base; **`t3.large`** (8 GB) si se añaden servicios o para la carga IT-NFR-04. SG `sapit-alerts-sg` (22 y 3000 solo «Mi IP», 8000 abierto al ESP32) | Ejecuta `docker compose` con los contenedores `api`, `influxdb`, `postgres` y `grafana`; **Elastic IP** si está permitida. Límites de memoria en compose: influxdb 768 MB, postgres 512 MB, api 512 MB, grafana 512 MB |
+| EC2 | Amazon Linux 2023 / Debian, **`t3.medium`** (4 GB) como base; **`t3.large`** (8 GB) si se añaden servicios o para la carga IT-NFR-04. SG `sapit-alerts-sg` (22 y 3000 solo «Mi IP» o tailnet; 8000 opcional si entra por Tailscale Funnel) | Ejecuta `docker compose` (`api`, `influxdb`, `postgres`, `grafana`) y `tailscaled` con **Tailscale Funnel** (`https://<nodo>.<tailnet>.ts.net` → `127.0.0.1:8000`). Límites de memoria en compose: influxdb 768 MB, postgres 512 MB, api 512 MB, grafana 512 MB |
 | InfluxDB | Contenedor `influxdb:2.7`, volumen `influx-data`, sin puertos publicados | Org `duoc`, bucket `sensores`; token de la API (lectura+escritura) y token de Grafana (solo lectura) en volúmenes separados |
 | PostgreSQL | Contenedor `postgres:16-alpine`, volumen `pg-data`, sin puertos publicados | Base `iot`, usuario `iot`; tablas de `db/init.sql` |
 | Security Group | `sapit-alerts-sg` | Sin reglas para los puertos 8086 (InfluxDB) ni 5432 (PostgreSQL) |
@@ -162,7 +163,7 @@ La guía paso a paso está en `docs/deploy_ec2.md`.
 > Verificar en la cuenta real: los servicios habilitados y las cuotas pueden variar entre laboratorios y sandboxes.
 
 - **Sesión de ~4 h:** al vencer, las EC2 se detienen. La prueba de operación continua (3 h) debe iniciarse con al menos 3,5 h restantes.
-- **IP pública variable** si no hay Elastic IP: cambiar `API_HOST` en `config.h` y volver a cargar el firmware en cada sesión.
+- **IP pública variable** si no hay Elastic IP: con **Tailscale Funnel** el hostname `https://<nodo>.<tailnet>.ts.net` se mantiene fijo entre reinicios; sin Funnel hay que actualizar el servidor en el portal cautivo del ESP32 en cada sesión.
 - **Presupuesto limitado:** detener la EC2 al cerrar cada sesión.
 - **Región habitual:** `us-east-1` o `us-west-2`.
 
@@ -262,7 +263,7 @@ Cada defecto se registra con: ID de caso, pasos, resultado esperado vs real, evi
 
 | ID | Riesgo | Prob. | Impacto | Mitigación |
 |---|---|---|---|---|
-| R-01 | La IP pública de la EC2 cambia al reiniciar y el ESP32 deja de enviar | Alta | Alto | Elastic IP; si no es posible, actualizar `config.h` y documentar el procedimiento |
+| R-01 | La IP pública de la EC2 cambia al reiniciar y el ESP32 deja de enviar | Baja *(mitigado)* | Alto | **Tailscale Funnel** entrega un nombre DNS estable (`https://<nodo>.<tailnet>.ts.net`) independiente de la IP pública; alternativa: Elastic IP o reconfigurar el portal cautivo |
 | R-02 | La sesión del laboratorio vence durante la operación continua | Media | Alto | Iniciar con ≥ 3,5 h restantes; registrar la hora de inicio; reanudar y comparar por `seq` |
 | R-03 | Presupuesto del laboratorio agotado | Media | Alto | Detener la EC2 al cerrar; usar `t3.medium` y subir a `t3.large` solo si hace falta |
 | R-04 | El tipo de instancia (`t3.medium`/`t3.large`) o Docker no están disponibles en el sandbox | Media | Alto | Verificar en S1; alternativa: `t3.small` con límites de memoria menores y sin Grafana durante la carga |
@@ -276,7 +277,7 @@ Cada defecto se registra con: ID de caso, pasos, resultado esperado vs real, evi
 | R-05 | Lecturas `NaN` o poco precisas del DHT (especialmente DHT11) | Media | Medio | El firmware descarta `NaN`; comparar con instrumento de referencia; registrar la tolerancia del sensor |
 | R-06 | Caídas de tensión (cable/puerto USB) provocan fallos de WiFi | Media | Medio | Cable de datos corto y de calidad; puerto directo; alimentación externa; `USE_LOW_TX_POWER` en el diagnóstico |
 | R-07 | Cobertura 2.4 GHz insuficiente o repetidor con el mismo SSID | Media | Medio | Firmware con selección por mejor señal; medir con IT-NET-05 |
-| R-08 | Tráfico HTTP sin cifrar (API key visible en la red) | Alta | Medio | Riesgo aceptado en el laboratorio; fase 2 con HTTPS; documentar en IT-SEC-09 |
+| R-08 | Tráfico HTTP sin cifrar (API key visible en la red) | Baja *(mitigado)* | Medio | **Tailscale Funnel** publica la API por HTTPS (:443) con certificado TLS gestionado y el ESP32 usa `USE_HTTPS 1`; pendiente validar CA en lugar de `setInsecure()` para producción (IT-SEC-09) |
 | R-09 | Corte de energía pierde la cola en RAM (hasta 60 muestras) | Media | Bajo | Documentar la pérdida máxima; opción futura: persistir la cola en flash |
 | R-10 | Reloj sin NTP genera lecturas sin `ts_dispositivo` | Media | Bajo | La API acepta `null` y usa `ts_servidor`; IT-NET-04 |
 | R-11 | Secretos expuestos (contraseña WiFi, API key, credenciales de BD, claves de Grafana) | Media | Alto | `config.h` y `.env` fuera del repositorio (el repo es público); el portal cautivo guarda WiFi y API key en la flash del ESP32; rotar la clave WiFi que se compartió durante el diagnóstico; IT-SEC-07 |
@@ -284,7 +285,7 @@ Cada defecto se registra con: ID de caso, pasos, resultado esperado vs real, evi
 
 ---
 
-## 10. Estado de verificación (actualizado el 2026-11-27)
+## 10. Estado de verificación (actualizado el 2026-12-16)
 
 Para no confundir lo **diseñado** con lo **comprobado**:
 
@@ -300,6 +301,7 @@ Para no confundir lo **diseñado** con lo **comprobado**:
 | Colección Postman (newman) | ✅ 13 peticiones, 19 aserciones, 0 fallos |
 | Firmware `esp32_envio.ino` 2.0.0 (portal cautivo, DHT11, MQ135, HTTPS) | ✅ Compila con DHT11 + MQ135 + HTTPS (89 % de la flash). ✅ 2026-10-24 en el ESP32 real: configuración por portal, conservación tras reiniciar (corregida en #20) y envío con `201` a la Raspberry Pi. ⏳ Casos IT-NET-06…08 sin registrar formalmente |
 | Despliegue de esta versión en la EC2 (t3.medium, Elastic IP) | ✅ 2026-10-17: stack de 4 contenedores healthy; `smoke_env.sh` 9/9 desde fuera de AWS; `--externo`: 8086 y 5432 cerrados; simulador `--verify` (60 lecturas, 0 faltantes, 0 duplicados, p95 261 ms); token de Grafana → 403 al escribir; Postman 19/19 contra la EC2 |
+| Exposición HTTPS de la API vía Tailscale Funnel (`:443` → `127.0.0.1:8000`) | ✅ 2026-12-16 en la EC2: `tailscale funnel` activo solo para `/` → `127.0.0.1:8000`; `GET /health` responde `200` por HTTPS y el ESP32 envía lecturas con `201 Created`; Grafana (`:3000`) y SSH (`:22`) quedan fuera de Funnel |
 | Reinicio de la EC2 con la nueva versión (IT-ENV-05, IT-ENV-08, IT-NFR-07) | ✅ Los 4 contenedores vuelven solos (≈10 s tras el arranque); 60 lecturas antes y 60 después; datasource y dashboard de Grafana intactos |
 | ESP32 con DHT11 y MQ135 hasta la API (sketch independiente 1.3.0, HTTPS) | ✅ 2026-10-24 y 2026-11-07: lecturas con `201` en la EC2; `mq135_estado = 0`. `co2_equiv` es una estimación ruidosa, sin calibración contra referencia |
 | Reglas de alerta de Grafana (15) | ✅ 2026-11-07 en la EC2: las 15 evalúan sin error (corregida la de estado del MQ135, #21). ⏳ El SMTP acepta los correos de prueba; falta confirmar la recepción en la lista |

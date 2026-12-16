@@ -2,12 +2,13 @@
 
 Todo el sistema corre en **una sola instancia EC2**, con un contenedor por servicio:
 
-| Servicio | Contenedor | Puerto | Exposición |
+| Servicio | Contenedor / proceso | Puerto | Exposición |
 |---|---|---|---|
-| API FastAPI | `api` | 8000 | Público (ESP32) |
+| Tailscale Funnel (HTTPS) | `tailscaled` (host) | 443 → `127.0.0.1:8000` | Público (HTTPS para ESP32 y clientes externos) |
+| API FastAPI | `api` | 8000 | Local / Tailscale Funnel (o público directo si no se usa Funnel) |
 | InfluxDB 2.7 (lecturas) | `influxdb` | 8086 | **Solo red interna de Docker** |
 | PostgreSQL 16 (clientes, sensores, alertas) | `postgres` | 5432 | **Solo red interna de Docker** |
-| Grafana 11.3 | `grafana` | 3000 | Solo «Mi IP» |
+| Grafana 11.3 | `grafana` | 3000 | Solo «Mi IP» o red privada Tailscale (fuera de Funnel) |
 
 > El Learner Lab cambia entre cursos y sesiones: verifica en la consola de EC2 qué tipos de instancia están permitidos. Región habitual: `us-east-1`.
 
@@ -16,10 +17,12 @@ Crea el Security Group `sapit-alerts-sg` (AWS no admite nombres que empiecen por
 
 | Puerto | Origen | Motivo |
 |---|---|---|
-| TCP 22 | **Mi IP** (/32) | SSH |
-| TCP 8000 | `0.0.0.0/0` (o solo la IP pública del WiFi del ESP32) | Envío de lecturas |
-| TCP 3000 | **Mi IP** (/32) | Grafana |
+| TCP 22 | **Mi IP** (/32) o tailnet | SSH |
+| TCP 8000 | `0.0.0.0/0` (opcional si todo entra por Tailscale Funnel) | Envío de lecturas por HTTP directo |
+| TCP 3000 | **Mi IP** (/32) o tailnet | Grafana |
 | TCP 8086 y 5432 | *(sin regla)* | InfluxDB y PostgreSQL no se exponen; el caso `IT-SEC-06` lo verifica desde Internet |
+
+> Con **Tailscale Funnel** activo (§8) no hace falta abrir los puertos `80` ni `443` en el Security Group: `tailscaled` establece un túnel saliente hacia los nodos de Tailscale y reenvía `https://<nodo>.<tailnet>.ts.net` hacia `http://127.0.0.1:8000`.
 
 Si tu IP pública cambia, SSH y Grafana dejan de responder: actualiza las reglas de los puertos 22 y 3000.
 
@@ -85,7 +88,7 @@ python3 scripts/simulador_sensor.py --url http://<IP>:8000 --api-key <tu_clave> 
 La colección de Postman está en `docs/postman/` (variables `baseUrl`, `apiKey` y `cliente`).
 
 ## 6. Configurar el ESP32
-Al primer encendido el ESP32 crea la red `SENSOR-XXXX`; conéctate con el celular, abre `http://192.168.4.1` y completa WiFi (2,4 GHz), servidor (`http://<IP elástica>:8000`), API key, ID de cliente, nombre del sensor, ubicación y ciclo. Para volver a configurarlo, mantén **BOOT** pulsado 3 s al encenderlo.
+Al primer encendido el ESP32 crea la red `SENSOR-XXXX`; conéctate con el celular, abre `http://192.168.4.1` y completa WiFi (2,4 GHz), servidor (`https://<nodo>.<tailnet>.ts.net` con Tailscale Funnel y `USE_HTTPS 1`, o `http://<IP elástica>:8000` con `USE_HTTPS 0`), API key, ID de cliente, nombre del sensor, ubicación y ciclo. Para volver a configurarlo, mantén **BOOT** pulsado 3 s al encenderlo.
 
 ## 7. Operación
 ```bash
@@ -96,8 +99,46 @@ docker stats                               # CPU/memoria por contenedor
 ```
 Los límites de memoria por contenedor están en `docker-compose.yml` (influxdb 768 MB, postgres 512 MB, api 512 MB, grafana 512 MB).
 
-## 8. HTTPS (opcional, fase 2)
-El ESP32 puede usar `WiFiClientSecure` (`USE_HTTPS`). Para pruebas: `setInsecure()` (no valida certificado; **no usar en producción**). Para un certificado válido se necesita un dominio (p. ej. `IP.sslip.io`) y un proxy inverso (Caddy o nginx) como quinto contenedor delante de `api` y `grafana`. Si el laboratorio no permite tráfico saliente a Let's Encrypt, mantén HTTP y documenta el riesgo en el plan.
+## 8. HTTPS y exposición pública con Tailscale Funnel
+
+Para publicar la API por **HTTPS en el puerto 443** sin añadir un quinto contenedor (Caddy/nginx), sin gestionar un dominio propio ni abrir puertos `80`/`443` en el Security Group, se usa **Tailscale Funnel** en el host EC2 delante de `http://127.0.0.1:8000`.
+
+### Rol dentro de la arquitectura
+- **Atraviesa redes restrictivas:** muchas redes WiFi corporativas o académicas bloquean salidas al puerto `8000` pero permiten HTTPS estándar (`443`), lo que permite que el ESP32 envíe lecturas sin restricciones de firewall.
+- **Nombre DNS estable (mitiga R-01):** aunque la EC2 no tenga Elastic IP y su IP pública cambie al detenerla y volverla a encender, el dominio `https://<nodo>.<tailnet>.ts.net` se mantiene fijo y no requiere reconfigurar el portal cautivo del ESP32.
+- **Cifrado en tránsito (mitiga R-08):** la cabecera `X-API-Key` y las lecturas JSON viajan cifradas con un certificado TLS gestionado automáticamente por Tailscale.
+- **Separación de exposición:** Funnel expone a Internet **únicamente** la ruta `/` → `http://127.0.0.1:8000` (la API protegida con `X-API-Key`). **SSH (`:22`) y Grafana (`:3000`) quedan privados** (solo tailnet o «Mi IP» en el SG), e **InfluxDB (`:8086`) y PostgreSQL (`:5432`) siguen aislados** dentro de la red Docker `backend`.
+
+### Configuración en la EC2
+Prerrequisitos en la consola de Tailscale: tener **MagicDNS**, **HTTPS Certificates** y la política de **Funnel** habilitados en la tailnet.
+
+```bash
+# 1. Instalar Tailscale y unir la instancia EC2 a la tailnet
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+
+# 2. Exponer únicamente la API (:8000) por HTTPS (:443) en segundo plano (persiste tras reinicios)
+sudo tailscale funnel --bg 8000
+
+# 3. Verificar estado y conectividad externa
+tailscale funnel status
+# Salida esperada:
+# https://<nodo>.<tailnet>.ts.net (Funnel on)
+# |-- / proxy http://127.0.0.1:8000
+
+curl -s https://<nodo>.<tailnet>.ts.net/health
+```
+
+Para desactivar la exposición pública cuando no se necesite:
+```bash
+sudo tailscale funnel --https=443 off
+```
+
+### Ajuste en el firmware del ESP32
+En `firmware/esp32_envio/config.h` habilita `#define USE_HTTPS 1` (`WiFiClientSecure`; en pruebas usa `setInsecure()`, **no usar sin validación de CA en producción**) y en el portal cautivo configura `https://<nodo>.<tailnet>.ts.net` como servidor. Para pruebas de humo o simulador desde cualquier red:
+```bash
+API_URL=https://<nodo>.<tailnet>.ts.net API_KEY=<tu_clave> ./scripts/smoke_env.sh
+```
 
 ## 9. Cierre de sesión
 - Detén la EC2 (*Stop instance*): los volúmenes persisten y el stack vuelve solo al iniciarla.
