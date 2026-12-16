@@ -336,18 +336,20 @@ void jsonLectura(const Muestra &m, String &out) {
 }
 
 int postJson(const char *path, const String &body) {
-  HTTPClient http;
   String url = String(cfg.servidor);
   if (url.endsWith("/")) url.remove(url.length() - 1);
   url += path;
+  // El cliente TCP se declara ANTES que HTTPClient: los locales se destruyen en orden inverso y ~HTTPClient()
+  // llama a _client->stop(). Si el cliente se destruyera primero, eso usa memoria liberada y corrompe el heap.
 #if USE_HTTPS
   WiFiClientSecure client;
   client.setInsecure();                  // SOLO pruebas: no valida el certificado
-  http.begin(client, url);
 #else
   WiFiClient client;
-  http.begin(client, url);
 #endif
+  HTTPClient http;
+  http.setReuse(false);                  // una conexión por envío: end() cierra el socket y suelta el cliente
+  http.begin(client, url);
   http.setTimeout(HTTP_TIMEOUT_MS);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-API-Key", cfg.apiKey);
