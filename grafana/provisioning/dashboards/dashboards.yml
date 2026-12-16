@@ -4,5 +4,8 @@ providers:
     folder: SapIT Alerts
     type: file
     disableDeletion: true
+    # Permite editar y guardar el dashboard desde la interfaz web. Los cambios quedan en la base de Grafana
+    # (volumen grafana-data); si cambia el JSON del repositorio, Grafana lo vuelve a cargar y los reemplaza.
+    allowUiUpdates: true
     options:
       path: /var/lib/grafana/dashboards
