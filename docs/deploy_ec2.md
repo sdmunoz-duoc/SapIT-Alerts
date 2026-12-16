@@ -59,7 +59,7 @@ Genera claves fuertes con `python3 -c "import secrets;print(secrets.token_urlsaf
 
 - **PostgreSQL** aplica `db/init.sql` (clientes, sensores, alertas y marcas de seq) **una sola vez**, al inicializar el volumen `pg-data`.
 - **InfluxDB** crea la organización `duoc` y el bucket `sensores` y ejecuta `db/influx-init.sh`, que genera dos tokens con privilegios mínimos: uno de lectura y escritura para la API y uno de **solo lectura** para Grafana. Cada uno queda en su propio volumen y nunca se escribe en el repositorio.
-- **Grafana** carga el datasource InfluxDB (Flux, con el token de solo lectura) y el dashboard «SapIT Alerts · Monitoreo IoT» sin pasos manuales.
+- **Grafana** carga el datasource InfluxDB (Flux, con el token de solo lectura) y el dashboard «SapIT Alerts · Monitoreo IoT» sin pasos manuales. El dashboard se puede editar y guardar desde la interfaz web; para conservar los cambios en el repositorio, expórtalo (*Share → Export → Save to file*) y reemplaza `grafana/dashboards/sapit-alerts.json`, porque si ese archivo cambia, Grafana lo vuelve a cargar y descarta lo editado en la web.
 - Todos los contenedores usan `restart: unless-stopped`; los datos viven en los volúmenes `influx-data`, `pg-data` y `grafana-data`.
 
 > **Si vienes de la versión anterior** (lecturas en PostgreSQL) los volúmenes antiguos son incompatibles: baja el stack con `docker compose down -v` (borra los datos de prueba) y vuelve a levantarlo.
